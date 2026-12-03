@@ -279,19 +279,39 @@ class ScalpBotSystem:
         """Main execution loop running market feeds and handling 15:10 IST cutoff."""
         await self.initialize()
         await self.market_data.start_streaming()
-        
+
         logger.info("Bot execution loop entered. Monitoring market conditions...")
+
+        # ── After-Hours Guard ──────────────────────────────────────────────────
+        # If bot is started AFTER the auto square-off time (e.g. for testing),
+        # immediately send EOD Summary and shut down cleanly.
+        now_check = datetime.now(IST)
+        if now_check.time() >= self.config.auto_square_off_time:
+            logger.warning(
+                f"Bot started after market cutoff "
+                f"({self.config.auto_square_off_time.strftime('%H:%M')} IST). "
+                f"Sending EOD Summary and shutting down."
+            )
+            self.shutdown()
+            return
+        # ──────────────────────────────────────────────────────────────────────
 
         start_time = datetime.now(IST)
         while self.is_running:
             try:
                 now = datetime.now(IST)
 
-                # If session started during active market hours, auto square-off at session auto_square_off_time
+                # Auto square-off at 15:10 IST
                 if start_time.time() < self.config.auto_square_off_time:
                     if now.time() >= self.config.auto_square_off_time:
-                        logger.warning(f"Auto square-off time ({self.config.auto_square_off_time.strftime('%H:%M')} IST) reached! Closing positions and exiting session...")
-                        self.execution_manager.emergency_square_off(f"{self.config.auto_square_off_time.strftime('%H:%M')} IST Cutoff")
+                        logger.warning(
+                            f"Auto square-off time "
+                            f"({self.config.auto_square_off_time.strftime('%H:%M')} IST) "
+                            f"reached! Closing positions and exiting session..."
+                        )
+                        self.execution_manager.emergency_square_off(
+                            f"{self.config.auto_square_off_time.strftime('%H:%M')} IST Cutoff"
+                        )
                         self.is_running = False
                         break
 
@@ -354,7 +374,7 @@ class ScalpBotSystem:
             "heartbeat": "OFFLINE",
             "active_position": None
         }, force=True)
-        
+
         self.market_data.stop()
         self.firebase.close()
         logger.info("Algorithmic Scalping System terminated cleanly.")
@@ -362,7 +382,7 @@ class ScalpBotSystem:
 async def main():
     bot = ScalpBotSystem()
     loop = asyncio.get_running_loop()
-    
+
     # Handle system signals for clean exit
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
