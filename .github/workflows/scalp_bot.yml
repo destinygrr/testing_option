@@ -37,7 +37,7 @@ jobs:
   run-scalper:
     name: Execute Quantitative Scalping Engine
     runs-on: ubuntu-latest
-    timeout-minutes: 355 # Hard guard: Terminates safely within GitHub's 360-min cap
+    timeout-minutes: 355
 
     steps:
       - name: Checkout Repository
@@ -65,7 +65,6 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           SESSION_ID: "NSE_NIFTY"
-          # Critical Security: Injected via GitHub Encrypted Secrets
           UPSTOX_API_KEY: ${{ secrets.UPSTOX_API_KEY }}
           UPSTOX_API_SECRET: ${{ secrets.UPSTOX_API_SECRET }}
           UPSTOX_REDIRECT_URI: ${{ secrets.UPSTOX_REDIRECT_URI || 'https://127.0.0.1:5000/' }}
@@ -77,8 +76,8 @@ jobs:
           UPSTOX_ACCESS_TOKEN: ${{ github.event.inputs.upstox_access_token || secrets.UPSTOX_ACCESS_TOKEN }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           AUTHORIZED_USER_EMAIL: ${{ secrets.AUTHORIZED_USER_EMAIL }}
-          
-          # Trading & Mode Parameters (Default to Paper Mode True)
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DRY_RUN: ${{ github.event.inputs.dry_run || secrets.DRY_RUN || 'true' }}
           INDEX_NAME: ${{ github.event.inputs.index_name || 'NIFTY' }}
           LOT_SIZE: ${{ secrets.LOT_SIZE || '75' }}
