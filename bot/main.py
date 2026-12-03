@@ -29,6 +29,7 @@ from bot.signal_engine import SignalGatekeeper
 from bot.risk_manager import RiskManager
 from bot.execution_manager import ExecutionManager
 from bot.firebase_sync import FirebaseBridge
+from bot.telegram_notify import send_telegram
 
 class ScalpBotSystem:
     def __init__(self):
@@ -143,6 +144,18 @@ class ScalpBotSystem:
         # 8. Push full primed state with spot LTP and gate evaluations to Firestore
         self.sync_state_to_firebase(force=True)
         logger.info(f"Initial state synchronized to Firestore: Spot={self.market_data.spot_ltp}, Heartbeat=ONLINE")
+
+        # 9. Send Telegram Bot Startup Alert
+        send_telegram(
+            f"🟢 ALPHASCALP BOT STARTED\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"📅 Date     : {datetime.now(IST).strftime('%d %b %Y')}\n"
+            f"🕐 Time     : {datetime.now(IST).strftime('%H:%M:%S')} IST\n"
+            f"📊 Index    : {getattr(self.config, 'symbol', 'NIFTY')}\n"
+            f"💹 Spot LTP : ₹{self.market_data.spot_ltp:,.2f}\n"
+            f"⚙️ Mode     : {'📄 PAPER TRADING' if self.config.dry_run else '🔴 LIVE TRADING'}\n"
+            f"🎯 Watching for signals... Active until {self.config.auto_square_off_time.strftime('%H:%M')} IST"
+        )
 
     def on_candle_closed(self, candles_df):
         """Triggered whenever a 3-minute candle completes."""
@@ -327,7 +340,15 @@ class ScalpBotSystem:
         self.is_running = False
         if self.execution_manager.has_active_position():
             self.execution_manager.emergency_square_off("BOT_SHUTDOWN")
-        
+
+        # Send EOD Summary to Telegram
+        try:
+            eod_summary = self.execution_manager.get_eod_summary()
+            send_telegram(eod_summary)
+            logger.info("EOD Summary sent to Telegram successfully.")
+        except Exception as e:
+            logger.error(f"Failed to send EOD Summary to Telegram: {e}")
+
         # Mark status offline in Firebase
         self.firebase.sync_live_state({
             "heartbeat": "OFFLINE",
@@ -347,7 +368,7 @@ async def main():
         try:
             loop.add_signal_handler(sig, bot.shutdown)
         except NotImplementedError:
-            pass # Windows compatibility
+            pass  # Windows compatibility
 
     await bot.run()
 
