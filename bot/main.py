@@ -36,7 +36,7 @@ class ScalpBotSystem:
         self.config = load_config()
         self.is_running = True
         self.is_armed = True
-        
+
         # Display Banner
         self._print_startup_banner()
 
@@ -44,15 +44,7 @@ class ScalpBotSystem:
         self.auth_manager = UpstoxAuthManager(self.config)
         self.access_token = self.auth_manager.get_valid_token()
 
-        # 2. Risk & Execution Managers
-        self.risk_manager = RiskManager(self.config)
-        self.execution_manager = ExecutionManager(
-            config=self.config,
-            risk_manager=self.risk_manager,
-            access_token=self.access_token
-        )
-
-        # 3. Firebase Bridge
+        # 2. Firebase Bridge (initialized BEFORE ExecutionManager so it can be passed in)
         self.firebase = FirebaseBridge(self.config)
         self.firebase.initialize()
         self.firebase.listen_to_control_settings(
@@ -60,15 +52,24 @@ class ScalpBotSystem:
             on_arm_toggle=self.handle_arm_toggle
         )
 
+        # 3. Risk & Execution Managers (firebase passed so trades are saved permanently)
+        self.risk_manager = RiskManager(self.config)
+        self.execution_manager = ExecutionManager(
+            config=self.config,
+            risk_manager=self.risk_manager,
+            access_token=self.access_token,
+            firebase_bridge=self.firebase
+        )
+
         # 4. Market Data & Signal Gatekeeper
         self.market_data = MarketDataEngine(self.config, self.access_token)
-        self.gatekeeper = SignalGatekeeper(self.config)
-        
+        self.gatekeeper  = SignalGatekeeper(self.config)
+
         # Latest gatekeeper telemetry cache
         self.latest_gatekeeper_result = {
             "signal": "NO_TRADE",
-            "bias": "NEUTRAL",
-            "gates": self.gatekeeper._get_empty_gates("Initializing Market Data...")
+            "bias":   "NEUTRAL",
+            "gates":  self.gatekeeper._get_empty_gates("Initializing Market Data...")
         }
 
     def _print_startup_banner(self):
@@ -125,7 +126,7 @@ class ScalpBotSystem:
         await self.market_data.poll_realtime_quotes()
 
         self.market_data.register_on_candle_close(self.on_candle_closed)
-        
+
         # 7. Evaluate initial gate state
         now = datetime.now(IST)
         if len(self.market_data.candles_3m) >= 5:
@@ -162,8 +163,8 @@ class ScalpBotSystem:
         logger.info(f"New 3-minute candle closed. Total candles: {len(candles_df)}")
         df = apply_all_indicators(candles_df)
         self.market_data.candles_3m = df
-        
-        now = datetime.now(IST)
+
+        now      = datetime.now(IST)
         gate_res = self.gatekeeper.evaluate_gates(
             df=df,
             atm_ce=self.market_data.atm_ce_contract or {},
@@ -176,7 +177,7 @@ class ScalpBotSystem:
         # 1. Manage Active Position Exit on Candle Close
         if self.execution_manager.has_active_position():
             last_closed = df.iloc[-2]
-            st_val = float(last_closed.get("supertrend", 0.0))
+            st_val  = float(last_closed.get("supertrend", 0.0))
             ema_val = float(last_closed.get("ema_9", 0.0))
             self.execution_manager.on_candle_closed(last_closed, st_val, ema_val)
 
@@ -198,78 +199,78 @@ class ScalpBotSystem:
     def sync_state_to_firebase(self, force: bool = False):
         """Constructs and pushes complete telemetry payload to Firestore."""
         risk_summary = self.risk_manager.get_risk_summary()
-        active_pos = self.execution_manager.active_position
-        
+        active_pos   = self.execution_manager.active_position
+
         # Calculate time remaining for Time SL if in trade
         time_sl_remaining = None
         if active_pos:
-            candles_left = max(0, self.config.time_sl_candles - active_pos.get("candles_held", 0))
+            candles_left      = max(0, self.config.time_sl_candles - active_pos.get("candles_held", 0))
             time_sl_remaining = f"Candle {active_pos.get('candles_held', 0) + 1}/3 ({candles_left * 3}m remaining)"
 
         atm_ce = self.market_data.atm_ce_contract
         atm_pe = self.market_data.atm_pe_contract
-
         now_dt = datetime.now(IST)
+
         state_payload = {
-            "heartbeat": "ONLINE" if self.is_running else "OFFLINE",
-            "last_updated_at": now_dt.strftime("%Y-%m-%d %H:%M:%S IST"),
-            "last_updated_time": now_dt.strftime("%H:%M:%S IST"),
+            "heartbeat":          "ONLINE" if self.is_running else "OFFLINE",
+            "last_updated_at":    now_dt.strftime("%Y-%m-%d %H:%M:%S IST"),
+            "last_updated_time":  now_dt.strftime("%H:%M:%S IST"),
             "last_updated_epoch": int(time.time() * 1000),
-            "session_id": getattr(self.config, "session_id", "NSE_NIFTY"),
-            "segment": getattr(self.config, "segment", "NSE"),
-            "symbol": getattr(self.config, "symbol", "NIFTY"),
-            "underlying_name": getattr(self.config, "underlying_name", "Nifty 50"),
-            "order_type": getattr(self.config, "order_type", "MARKET"),
-            "lot_size": self.config.lot_size,
-            "mode": "PAPER" if self.config.dry_run else "LIVE",
-            "armed": self.is_armed,
-            "latency_ms": 12,
-            "index_name": self.config.index_name,
-            "spot_ltp": self.market_data.spot_ltp,
-            "spot_change": self.market_data.spot_change,
-            "spot_change_pct": self.market_data.spot_change_pct,
-            "net_daily_mtm": risk_summary["daily_pnl"] + (active_pos.get("pnl", 0.0) if active_pos else 0.0),
-            "win_rate": risk_summary["win_rate"],
-            "total_trades": risk_summary["total_trades"],
-            "consecutive_sl": risk_summary["consecutive_sl"],
+            "session_id":         getattr(self.config, "session_id", "NSE_NIFTY"),
+            "segment":            getattr(self.config, "segment", "NSE"),
+            "symbol":             getattr(self.config, "symbol", "NIFTY"),
+            "underlying_name":    getattr(self.config, "underlying_name", "Nifty 50"),
+            "order_type":         getattr(self.config, "order_type", "MARKET"),
+            "lot_size":           self.config.lot_size,
+            "mode":               "PAPER" if self.config.dry_run else "LIVE",
+            "armed":              self.is_armed,
+            "latency_ms":         12,
+            "index_name":         self.config.index_name,
+            "spot_ltp":           self.market_data.spot_ltp,
+            "spot_change":        self.market_data.spot_change,
+            "spot_change_pct":    self.market_data.spot_change_pct,
+            "net_daily_mtm":      risk_summary["daily_pnl"] + (active_pos.get("pnl", 0.0) if active_pos else 0.0),
+            "win_rate":           risk_summary["win_rate"],
+            "total_trades":       risk_summary["total_trades"],
+            "consecutive_sl":     risk_summary["consecutive_sl"],
             "max_consecutive_sl": self.config.max_consecutive_sl,
-            "daily_max_loss": self.config.daily_max_loss,
-            "is_halted": risk_summary["is_halted"],
-            "halt_reason": risk_summary["halt_reason"],
-            "signal_status": self.latest_gatekeeper_result.get("signal", "NO_TRADE"),
-            "market_bias": self.latest_gatekeeper_result.get("bias", "NEUTRAL"),
-            "readiness_pct": self.latest_gatekeeper_result.get("readiness_pct", 0),
-            "passing_count": self.latest_gatekeeper_result.get("passing_count", 0),
-            "gates": self.latest_gatekeeper_result.get("gates", []),
+            "daily_max_loss":     self.config.daily_max_loss,
+            "is_halted":          risk_summary["is_halted"],
+            "halt_reason":        risk_summary["halt_reason"],
+            "signal_status":      self.latest_gatekeeper_result.get("signal", "NO_TRADE"),
+            "market_bias":        self.latest_gatekeeper_result.get("bias", "NEUTRAL"),
+            "readiness_pct":      self.latest_gatekeeper_result.get("readiness_pct", 0),
+            "passing_count":      self.latest_gatekeeper_result.get("passing_count", 0),
+            "gates":              self.latest_gatekeeper_result.get("gates", []),
             "atm_ce": {
-                "strike": atm_ce.get("strike", 0) if atm_ce else 0,
-                "symbol": atm_ce.get("tradingsymbol", "") if atm_ce else "",
-                "ltp": atm_ce.get("ltp", 0.0) if atm_ce else 0.0,
-                "vwap": atm_ce.get("vwap", 0.0) if atm_ce else 0.0,
-                "oi_change_pct": atm_ce.get("oi_change_pct", 0.0) if atm_ce else 0.0
+                "strike":       atm_ce.get("strike", 0)          if atm_ce else 0,
+                "symbol":       atm_ce.get("tradingsymbol", "")  if atm_ce else "",
+                "ltp":          atm_ce.get("ltp", 0.0)           if atm_ce else 0.0,
+                "vwap":         atm_ce.get("vwap", 0.0)          if atm_ce else 0.0,
+                "oi_change_pct":atm_ce.get("oi_change_pct", 0.0) if atm_ce else 0.0
             } if atm_ce else None,
             "atm_pe": {
-                "strike": atm_pe.get("strike", 0) if atm_pe else 0,
-                "symbol": atm_pe.get("tradingsymbol", "") if atm_pe else "",
-                "ltp": atm_pe.get("ltp", 0.0) if atm_pe else 0.0,
-                "vwap": atm_pe.get("vwap", 0.0) if atm_pe else 0.0,
-                "oi_change_pct": atm_pe.get("oi_change_pct", 0.0) if atm_pe else 0.0
+                "strike":       atm_pe.get("strike", 0)          if atm_pe else 0,
+                "symbol":       atm_pe.get("tradingsymbol", "")  if atm_pe else "",
+                "ltp":          atm_pe.get("ltp", 0.0)           if atm_pe else 0.0,
+                "vwap":         atm_pe.get("vwap", 0.0)          if atm_pe else 0.0,
+                "oi_change_pct":atm_pe.get("oi_change_pct", 0.0) if atm_pe else 0.0
             } if atm_pe else None,
             "active_position": {
-                "active": True,
-                "strike": active_pos["strike"],
-                "option_type": active_pos["option_type"],
-                "entry_price": active_pos["entry_price"],
-                "current_ltp": active_pos["current_ltp"],
-                "sl_price": active_pos["sl_price"],
-                "pnl": active_pos["pnl"],
+                "active":       True,
+                "strike":       active_pos["strike"],
+                "option_type":  active_pos["option_type"],
+                "entry_price":  active_pos["entry_price"],
+                "current_ltp":  active_pos["current_ltp"],
+                "sl_price":     active_pos["sl_price"],
+                "pnl":          active_pos["pnl"],
                 "points_captured": active_pos["points_captured"],
-                "qty": active_pos["current_qty"],
-                "lots": active_pos["lots"],
-                "entry_time": active_pos["entry_time"],
+                "qty":          active_pos["current_qty"],
+                "lots":         active_pos["lots"],
+                "entry_time":   active_pos["entry_time"],
                 "time_sl_status": time_sl_remaining,
                 "is_breakeven": active_pos["is_breakeven_locked"],
-                "is_partial": active_pos["is_partial_booked"]
+                "is_partial":   active_pos["is_partial_booked"]
             } if active_pos else None,
             "recent_trades": self.execution_manager.trade_history[:5]
         }
@@ -283,8 +284,6 @@ class ScalpBotSystem:
         logger.info("Bot execution loop entered. Monitoring market conditions...")
 
         # ── After-Hours Guard ──────────────────────────────────────────────────
-        # If bot is started AFTER the auto square-off time (e.g. for testing),
-        # immediately send EOD Summary and shut down cleanly.
         now_check = datetime.now(IST)
         if now_check.time() >= self.config.auto_square_off_time:
             logger.warning(
@@ -337,7 +336,7 @@ class ScalpBotSystem:
 
                 # Update active trade option pricing and trailing stops
                 if self.execution_manager.has_active_position():
-                    pos = self.execution_manager.active_position
+                    pos     = self.execution_manager.active_position
                     opt_ltp = self.market_data.option_ltp.get(pos["instrument_key"], pos["current_ltp"])
                     self.execution_manager.on_tick_update(opt_ltp, self.market_data.spot_ltp)
 
@@ -371,7 +370,7 @@ class ScalpBotSystem:
 
         # Mark status offline in Firebase
         self.firebase.sync_live_state({
-            "heartbeat": "OFFLINE",
+            "heartbeat":      "OFFLINE",
             "active_position": None
         }, force=True)
 
@@ -380,7 +379,7 @@ class ScalpBotSystem:
         logger.info("Algorithmic Scalping System terminated cleanly.")
 
 async def main():
-    bot = ScalpBotSystem()
+    bot  = ScalpBotSystem()
     loop = asyncio.get_running_loop()
 
     # Handle system signals for clean exit
